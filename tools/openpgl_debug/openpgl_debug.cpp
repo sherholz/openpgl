@@ -22,6 +22,8 @@ enum DebugType
     UPDATE_COMPARE_FIELDS,
     MERGE_SAMPLES,
     TEST_STATS,
+    VALIDATE_DISTRIBUTION_PIVOTS,
+    DEBUG_KNN,
     NONE
 };
 
@@ -221,6 +223,35 @@ struct DebugParams
                     valid = false;
                 }
                 break;
+            case VALIDATE_DISTRIBUTION_PIVOTS:
+                if (field_file_name == "" || !file_exists(field_file_name))
+                {
+                    std::cout << "ERROR: Field file not set or does not exists: " << field_file_name << std::endl;
+                    valid = false;
+                }
+                if (device_type == PGL_DEVICE_TYPE_NONE)
+                {
+                    std::cout << "ERROR: Device type not set." << std::endl;
+                    valid = false;
+                }
+                break;
+            case DEBUG_KNN:
+                if (field_file_name == "" || !file_exists(field_file_name))
+                {
+                    std::cout << "ERROR: Field file not set or does not exists: " << field_file_name << std::endl;
+                    valid = false;
+                }
+                if (samples_file_names[0] == "" || !file_exists(samples_file_names[0]))
+                {
+                    std::cout << "ERROR: Samples file not set or does not exists: " << samples_file_names[0] << std::endl;
+                    valid = false;
+                }
+                if (device_type == PGL_DEVICE_TYPE_NONE)
+                {
+                    std::cout << "ERROR: Device type not set." << std::endl;
+                    valid = false;
+                }
+                break;
             case NONE:
                 valid = false;
                 break;
@@ -291,6 +322,14 @@ bool parseCommandLine(std::list<std::string> &args, DebugParams &debugParams)
                 else if (str_type == "testStats")
                 {
                     debugParams.type = DebugType::TEST_STATS;
+                }
+                else if (str_type == "validateDistributionPivots")
+                {
+                    debugParams.type = DebugType::VALIDATE_DISTRIBUTION_PIVOTS;
+                }
+                else if (str_type == "debugKNN")
+                {
+                    debugParams.type = DebugType::DEBUG_KNN;
                 }
                 else
                 {
@@ -749,6 +788,28 @@ void tests_stats(DebugParams &debugParams)
     }
 }
 
+void validate_distribution_pivots(DebugParams &debugParams)
+{
+    openpgl::cpp::Device device(debugParams.device_type);
+    openpgl::cpp::Field field(&device, debugParams.field_file_name);
+    std::cout << "Validate Distribution Pivots:" << std::endl;
+    field.ValidateDistributionPivots();
+}
+
+void debug_knn(DebugParams &debugParams)
+{
+    openpgl::cpp::Device device(debugParams.device_type);
+    openpgl::cpp::Field field(&device, debugParams.field_file_name);
+    openpgl::cpp::SampleStorage sampleStorage(debugParams.samples_file_names[0]);
+    std::cout << "Debug KNN:" << std::endl;
+
+    for (int i = 0; i < sampleStorage.GetSizeSurface(); i++ )
+    {
+        openpgl::cpp::SampleData sample = sampleStorage.GetSampleSurface(i);
+        field.TestKNNLookUp(sample.position);
+    }
+}
+
 int main(int argc, char *argv[])
 {
     std::list<std::string> args(argv, argv + argc);
@@ -796,6 +857,12 @@ int main(int argc, char *argv[])
                 break;
             case TEST_STATS:
                 tests_stats(debugParams);
+                break;
+            case VALIDATE_DISTRIBUTION_PIVOTS:
+                validate_distribution_pivots(debugParams);
+                break;
+            case DEBUG_KNN:
+                debug_knn(debugParams);
                 break;
             default:
                 print_help();

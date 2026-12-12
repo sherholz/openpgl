@@ -562,7 +562,6 @@ struct KDTree
     }
 
     template <typename TRegion, typename TRange>
-
     void exportSampleBoundToObj(std::ofstream &objFile, const KDNode &node, BBox bbox, uint32_t &vertexIDOffset,
                                 const tbb::concurrent_vector<std::pair<TRegion, TRange> > &dataStorage) const
     {
@@ -611,6 +610,51 @@ struct KDTree
 
             vertexIDOffset += 8;
         }
+    }
+
+    template <typename TRegion, typename TRange>
+    bool validateRegionPivots(const tbb::concurrent_vector<std::pair<TRegion, TRange> > &dataStorage) const  {
+        bool valid = true;
+
+        BBox rootBBox = m_bounds;
+        const KDNode &root = getRoot();
+        valid &= validateRegionPivots<TRegion, TRange>(root, rootBBox, dataStorage);
+        return valid;
+    }
+
+    template <typename TRegion, typename TRange>
+    bool validateRegionPivots(const KDNode &node, BBox bbox, const tbb::concurrent_vector<std::pair<TRegion, TRange> > &dataStorage) const
+    {
+        bool valid = true;
+        if (!node.isLeaf())
+        {
+            const uint32_t leftNodeId = node.getLeftChildIdx();
+            const uint8_t splitDim = node.getSplitDim();
+            const float splitPosition = node.getSplitPivot();
+            BBox bboxLeft = bbox;
+            bboxLeft.upper[splitDim] = splitPosition;
+            BBox bboxRight = bbox;
+            bboxRight.lower[splitDim] = splitPosition;
+
+            const KDNode &nodeLeft = m_nodes[leftNodeId];
+            const KDNode &nodeRight = m_nodes[leftNodeId + 1];
+
+            valid &= validateRegionPivots(nodeLeft, bboxLeft, dataStorage);
+            valid &= validateRegionPivots(nodeRight, bboxRight, dataStorage);
+        }
+        else
+        {
+            uint32_t leafNodeId = node.getDataIdx();
+            Vector3 regionPivot = dataStorage[leafNodeId].first.sampleStatistics.getMean();
+            std::cout << "region: " << bbox << "\t regionPivot: " << regionPivot << std::endl;
+            if((bbox.lower.x > regionPivot.x || bbox.upper.x < regionPivot.x) ||
+                (bbox.lower.y > regionPivot.y || bbox.upper.y < regionPivot.y) ||
+                (bbox.lower.z > regionPivot.z || bbox.upper.z < regionPivot.z) )
+                {
+                    return false;
+                }
+        }
+        return valid;
     }
 
     void serialize(std::ostream &stream) const

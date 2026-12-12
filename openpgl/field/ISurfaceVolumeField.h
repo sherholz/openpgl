@@ -57,5 +57,10 @@ struct ISurfaceVolumeField
     virtual FieldStatistics *getSurfaceStatistics() const = 0;
 
     virtual FieldStatistics *getVolumeStatistics() const = 0;
+
+    virtual bool validateDistributionPivots() const = 0;
+
+    virtual bool testKnnLookup(Point3 pos) const = 0;
+
 };
 }  // namespace openpgl

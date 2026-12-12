@@ -257,6 +257,19 @@ extern "C" OPENPGL_DLLEXPORT PGLFieldStatistics pglFieldGetVolumeStatistics(PGLF
     return (PGLFieldStatistics)gField->getVolumeStatistics();
 }
 
+extern "C" OPENPGL_DLLEXPORT bool pglFieldValidateDistributionPivots(PGLField field)
+{
+    const auto *gField = (const IGuidingField *)field;
+    return (PGLFieldStatistics)gField->validateDistributionPivots();
+}
+
+extern "C" OPENPGL_DLLEXPORT bool pglFieldTestKNNLookUp(PGLField field, pgl_point3f pos)
+{
+    const auto *gField = (const IGuidingField *)field;
+    Point3 gpos = {pos.x, pos.y, pos.z};
+    return (PGLFieldStatistics)gField->testKnnLookup(gpos);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // SampleStorage //////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////

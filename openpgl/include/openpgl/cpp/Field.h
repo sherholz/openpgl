@@ -124,6 +124,10 @@ struct Field
      */
     FieldStatistics GetVolumeStatistics() const;
 
+    bool ValidateDistributionPivots() const;
+
+    bool TestKNNLookUp(pgl_point3f pos) const;
+
     /// Checks if the spatial structure and directional distribution of this Field are similar to the ones stored in another Field.
     bool operator==(const Field &b) const;
 
@@ -234,6 +238,18 @@ OPENPGL_INLINE FieldStatistics Field::GetVolumeStatistics() const
     OPENPGL_ASSERT(m_fieldHandle);
     PGLFieldStatistics fieldStats = pglFieldGetVolumeStatistics(m_fieldHandle);
     return FieldStatistics(fieldStats);
+}
+
+OPENPGL_INLINE bool Field::ValidateDistributionPivots() const
+{
+    OPENPGL_ASSERT(m_fieldHandle);
+    return pglFieldValidateDistributionPivots(m_fieldHandle);
+}
+
+OPENPGL_INLINE bool Field::TestKNNLookUp(pgl_point3f pos) const
+{
+    OPENPGL_ASSERT(m_fieldHandle);
+    return pglFieldTestKNNLookUp(m_fieldHandle, pos);
 }
 
 }  // namespace cpp

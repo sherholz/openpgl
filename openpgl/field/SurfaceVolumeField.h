@@ -251,6 +251,19 @@ struct SurfaceVolumeField : public ISurfaceVolumeField
         return stats;
     }
 
+    bool validateDistributionPivots() const override
+    {
+        bool valid = true;
+        valid &= m_surfaceField.validateDistributionPivots();
+        //valid &= m_volumeField.validateDistributionPivots();
+        return valid;
+    }
+
+    bool testKnnLookup(Point3 pos) const override
+    {
+        return m_surfaceField.testKnnLookup(pos);
+    }
+
    private:
     size_t m_iteration{0};
     size_t m_totalSPP{0};

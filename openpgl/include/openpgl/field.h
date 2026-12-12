@@ -68,6 +68,10 @@ typedef ManagedObject Field;
 
     OPENPGL_CORE_INTERFACE PGLFieldStatistics pglFieldGetVolumeStatistics(PGLField field);
 
+    OPENPGL_CORE_INTERFACE bool pglFieldValidateDistributionPivots(PGLField field);
+
+    OPENPGL_CORE_INTERFACE bool pglFieldTestKNNLookUp(PGLField field, pgl_point3f pos);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif

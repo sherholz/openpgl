@@ -17,7 +17,7 @@
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_sort.h>
 #endif
-#define USE_PRECOMPUTED_NN 1
+#define USE_PRECOMPUTED_NN 0
 
 namespace openpgl
 {
@@ -387,6 +387,181 @@ struct Field
         }
     }
 
+    void bruteForceKNN(const Vector3 pos, const KDNode* nodes, int nNodes, int *closestNodes, float *closestNodeDistances) const
+    {
+        const int MAX_KNN_NUM = 4;
+        
+        int knnSize = 0;
+        float maxSqDist = 0;
+        int maxSqDistI = 0; 
+        for (int n = 0; n < nNodes; n++){
+            const KDNode node = nodes[n];
+            if (node.isLeaf()){
+                const int dataIdx = node.getDataIdx();
+                const Vector3 diff = m_regionStorageContainer[dataIdx].first.distribution._pivotPosition - pos;
+                const float sqDist = dot(diff, diff);
+                if (knnSize < MAX_KNN_NUM) {
+                    closestNodes[knnSize] = dataIdx;
+                    closestNodeDistances[knnSize] = sqDist;
+                    if (maxSqDist < sqDist) {
+                        maxSqDist = sqDist;
+                        maxSqDistI = knnSize;
+                    }
+                    knnSize++;
+                } else {
+                    if(sqDist < maxSqDist) {
+                        // Replace the neighbour with the highest distance with the current one
+                        // and find the new neighbour with the highest distance
+                        closestNodes[maxSqDistI] = dataIdx;
+                        closestNodeDistances[maxSqDistI] = sqDist;
+                        maxSqDistI = 0;
+                        maxSqDist = closestNodeDistances[maxSqDistI];
+                        for (int i = 1; i < MAX_KNN_NUM; i++) {
+                            if (closestNodeDistances[i] > maxSqDist) {
+                                maxSqDist = closestNodeDistances[i];
+                                maxSqDistI = i;
+                            } 
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNodes, float* closestNodeDistances) const
+    {
+        const int MAX_KNN_NUM = 4;
+        //int closestNodes[MAX_KNN_NUM];
+        //float closestNodeDistances[MAX_KNN_NUM];
+        int knnSize = 0;
+        float maxSqDist = 1e80;
+        
+        const uint STACK_SIZE = 32;
+        int stack[STACK_SIZE];
+        int stackSize = 1;
+        stack[0] = 0;
+        while (stackSize > 0) {
+            const int nodeIdx = stack[--stackSize];
+            const KDNode node = nodes[nodeIdx];
+
+            // TODO store bounding boxes within tree for more precise culling
+            if (node.isLeaf()) {
+                const int dataIdx = node.getDataIdx();
+                const Vector3 diff = m_regionStorageContainer[dataIdx].first.distribution._pivotPosition - pos;
+                const float sqDist = dot(diff, diff);
+
+                if (knnSize < MAX_KNN_NUM) {
+                    closestNodes[knnSize] = dataIdx;
+                    closestNodeDistances[knnSize] = sqDist;
+                    knnSize++;
+                } else if (sqDist < maxSqDist) {
+                    float maxSqDist1 = sqDist;
+                    float maxSqDist2 = -1;
+                    int maxI1 = MAX_KNN_NUM;
+                    for (int i = 0; i < MAX_KNN_NUM; i++) {
+                        if (closestNodeDistances[i] > maxSqDist1) {
+                            maxSqDist2 = maxSqDist1;
+                            maxSqDist1 = closestNodeDistances[i];
+                            maxI1 = i;
+                        } else if (closestNodeDistances[i] > maxSqDist2) {
+                            maxSqDist2 = closestNodeDistances[i];
+                        }
+                    }
+                    if (maxI1 < MAX_KNN_NUM) {
+                        closestNodes[maxI1] = dataIdx;
+                        closestNodeDistances[maxI1] = sqDist;
+                    }
+                    maxSqDist = maxSqDist2;
+                }
+            } else {
+                const uint8_t splitDim = node.getSplitDim();
+                const float pivot = node.getSplitPivot();
+                const float diff = pivot - pos[splitDim];
+                const int first  = node.getLeftChildIdx() + (diff <= 0 ? 1 : 0);
+                const int second = node.getLeftChildIdx() + (diff <= 0 ? 0 : 1);
+                
+                stack[stackSize++] = first;
+                if (diff * diff < maxSqDist) {
+                    if (stackSize == STACK_SIZE) {
+                        break; // abort, cannot continue further
+                    }
+                    stack[stackSize++] = second;
+                }
+            }
+        }
+    }
+
+    uint32_t getStochKNNRegionIdx(const Vector3 pos, const KDNode* nodes, float &sample) const
+    {
+#ifdef USE_TREELETS
+        return 0;
+#else
+        const int MAX_KNN_NUM = 4;
+        int closestNodes[MAX_KNN_NUM];
+        float closestNodeDistances[MAX_KNN_NUM];
+        int knnSize = 0;
+        float maxSqDist = 1e80;
+        
+        const uint STACK_SIZE = 32;
+        int stack[STACK_SIZE];
+        int stackSize = 1;
+        stack[0] = 0;
+        while (stackSize > 0) {
+            const int nodeIdx = stack[--stackSize];
+            const KDNode node = nodes[nodeIdx];
+
+            // TODO store bounding boxes within tree for more precise culling
+            if (node.isLeaf()) {
+                const int dataIdx = node.getDataIdx();
+                const Vector3 diff = m_regionStorageContainer[dataIdx].first.distribution._pivotPosition - pos;
+                const float sqDist = dot(diff, diff);
+
+                if (knnSize < MAX_KNN_NUM) {
+                    closestNodes[knnSize] = dataIdx;
+                    closestNodeDistances[knnSize] = sqDist;
+                    knnSize++;
+                } else if (sqDist < maxSqDist) {
+                    float maxSqDist1 = sqDist;
+                    float maxSqDist2 = -1;
+                    int maxI1 = MAX_KNN_NUM;
+                    for (int i = 0; i < MAX_KNN_NUM; i++) {
+                        if (closestNodeDistances[i] > maxSqDist1) {
+                            maxSqDist2 = maxSqDist1;
+                            maxSqDist1 = closestNodeDistances[i];
+                            maxI1 = i;
+                        } else if (closestNodeDistances[i] > maxSqDist2) {
+                            maxSqDist2 = closestNodeDistances[i];
+                        }
+                    }
+                    if (maxI1 < MAX_KNN_NUM) {
+                        closestNodes[maxI1] = dataIdx;
+                        closestNodeDistances[maxI1] = sqDist;
+                    }
+                    maxSqDist = maxSqDist2;
+                }
+            } else {
+                const uint8_t splitDim = node.getSplitDim();
+                const float pivot = node.getSplitPivot();
+                const float diff = pivot - pos[splitDim];
+                const int first  = node.getLeftChildIdx() + (diff < 0 ? 0 : 1);
+                const int second = node.getLeftChildIdx() + (diff < 0 ? 1 : 0);
+                
+                stack[stackSize++] = first;
+                if (diff * diff < maxSqDist) {
+                    if (stackSize == STACK_SIZE) {
+                        break; // abort, cannot continue further
+                    }
+                    stack[stackSize++] = second;
+                }
+            }
+        }
+
+        float idx;
+        sample = std::modf(sample * knnSize, &idx);
+        return closestNodes[std::min((int)idx, knnSize - 1)];
+#endif
+    }
+
     inline uint32_t getClosestRegionIdx(const KNearestRegionsSearchTree<Vecsize> &knnTree, const openpgl::Point3 &p, float *sample, uint32_t &id) const
     {
         OPENPGL_ASSERT(knnTree.isBuild());
@@ -746,6 +921,101 @@ struct Field
         stats->directionalDistributionStatistics.secondMomentNumberOfComponents /= float(numDistributions);
         stats->directionalDistributionStatistics.secondMomentNumberOfComponents = std::sqrt(stats->directionalDistributionStatistics.secondMomentNumberOfComponents);
         return stats;
+    }
+
+    bool validateDistributionPivots() const 
+    {
+        // Checking if the distribution pivots and the region means are the same
+        bool valid = true; 
+        for (int i = 0; i < m_regionStorageContainer.size(); i++)
+        {
+            Vector3 distributionPivot = m_regionStorageContainer[i].first.distribution._pivotPosition;
+            Vector3 regionMeanPosition = m_regionStorageContainer[i].first.sampleStatistics.getMean();
+            if(distributionPivot != regionMeanPosition) {
+                valid = false;
+                std::cout << "distributionPivot: " << distributionPivot << "\t regionMeanPosition: " << regionMeanPosition << std::endl;
+            }
+        }
+        m_spatialSubdiv.validateRegionPivots(m_regionStorageContainer);
+        return valid;
+    }
+
+    void sortKNNIndices(int *knnIndices, float *sqrDistances) const 
+    {
+        int tmpId;
+        float tmpDist;
+        for (int i = 0; i < 4; i++)
+        {
+            for (int j = i+1; j < 4; j++)
+            {
+                if(knnIndices[j] < knnIndices[i])
+                {
+                    tmpId = knnIndices[i];
+                    tmpDist = sqrDistances[i];
+                    knnIndices[i] = knnIndices[j];
+                    sqrDistances[i] =  sqrDistances[j];
+                    knnIndices[j] = tmpId;
+                    sqrDistances[j] = tmpDist;
+                }
+            }
+        }
+    }
+
+    std::string knnToString(int *knnIndices, float *sqrDistances) const {
+        std::stringstream ss;
+        ss << "knnIds: ";
+        for (int i = 0; i < 4; i++) 
+        {
+            ss << knnIndices[i];
+            if (i < 3)
+                ss << ", ";
+        }
+
+        ss << "\tsqrDists: ";
+        for (int i = 0; i < 4; i++) 
+        {
+            ss << sqrDistances[i];
+            if (i < 3)
+                ss << ", ";
+        }
+
+        return ss.str();
+    }
+
+    bool knnSame(int *knnIndices, int *knnIndicesComp) const 
+    {
+        bool same = true;
+        for (int i = 0; i < 4; i++)
+        {
+            if (knnIndices[i] != knnIndicesComp[i]) 
+            {
+                same = false;
+            }
+        }
+        return same;
+    }
+
+    bool testKnnLookup(Point3 pos) const
+    {
+        bool valid = true;
+
+        int knnIds[4];
+        float sqrDists[4];
+        bruteForceKNN(pos, m_spatialSubdiv.m_nodesPtr, m_spatialSubdiv.m_nodes.size(),knnIds, sqrDists);
+        int knnIds2[4];
+        float sqrDists2[4];
+        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnIds2, sqrDists2);
+
+        sortKNNIndices(knnIds, sqrDists);
+        sortKNNIndices(knnIds2, sqrDists2);
+
+        valid = knnSame(knnIds, knnIds2);
+        if(!valid)
+        {
+            std::cout << knnToString(knnIds, sqrDists) << std::endl;
+            std::cout << knnToString(knnIds2, sqrDists2) << std::endl;
+        }
+        return valid;
     }
 
    private:
