@@ -434,8 +434,8 @@ struct Field
         //int closestNodes[MAX_KNN_NUM];
         //float closestNodeDistances[MAX_KNN_NUM];
         int knnSize = 0;
-        float maxSqDist = 1e80;
-        
+        float maxSqDist = FLT_MAX;
+        float tmpMaxSqDist = 0.0f;
         const uint STACK_SIZE = 32;
         int stack[STACK_SIZE];
         int stackSize = 1;
@@ -454,6 +454,10 @@ struct Field
                     closestNodes[knnSize] = dataIdx;
                     closestNodeDistances[knnSize] = sqDist;
                     knnSize++;
+                    tmpMaxSqDist = sqDist > tmpMaxSqDist ? sqDist : tmpMaxSqDist;
+                    if(knnSize == MAX_KNN_NUM) {
+                        maxSqDist = tmpMaxSqDist;
+                    }
                 } else if (sqDist < maxSqDist) {
                     float maxSqDist1 = sqDist;
                     float maxSqDist2 = -1;
