@@ -507,6 +507,14 @@ void bench_lookup_raw(BenchParams &benchParams)
             strLookupType = "PGL_LOOKUP_FLANN";
             break;
         }
+        case PGL_LOOKUP_NN:{
+            strLookupType = "PGL_LOOKUP_NN";
+            break;
+        }
+        case PGL_LOOKUP_NN_PIVOT_REGIONS:{
+            strLookupType = "PGL_LOOKUP_NN_PIVOT_REGIONS";
+            break;
+        }
     }
 
     std::cout << "Prepare Data: END" << std::endl;

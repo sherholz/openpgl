@@ -666,6 +666,109 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &
         }
     }
 
+    // Nearest region pivot (K = 1): returns its region index and squared distance.
+    // Same traversal as getKNNRegionIndices, but the candidate list is one (index, distance)
+    // pair, so culling starts as soon as the first leaf has been visited.
+    int getNearestRegionIdx(const Vector3 pos, const KDNode *nodes, float &nearestSqDist) const
+    {
+        int nearestIdx = -1;
+        nearestSqDist = FLT_MAX;
+
+        struct StackEntry {
+            int nodeIdx;
+            float minSqDist;   // lower bound on the squared distance from pos to this subtree
+        };
+        const uint STACK_SIZE = 32;
+        StackEntry stack[STACK_SIZE];
+        int stackSize = 1;
+        stack[0] = {0, 0.0f};
+
+        while (stackSize > 0) {
+            const StackEntry entry = stack[--stackSize];
+            if (entry.minSqDist >= nearestSqDist)
+                continue;
+
+            const KDNode node = nodes[entry.nodeIdx];
+            if (node.isLeaf()) {
+                const int dataIdx = node.getDataIdx();
+                const Vector3 diff = m_regionPivots[dataIdx] - pos;
+                const float sqDist = dot(diff, diff);
+                if (sqDist < nearestSqDist) {
+                    nearestSqDist = sqDist;
+                    nearestIdx = dataIdx;
+                }
+            } else {
+                const uint8_t splitDim = node.getSplitDim();
+                const float diff = node.getSplitPivot() - pos[splitDim];
+                const int first  = node.getLeftChildIdx() + (diff <= 0 ? 1 : 0);
+                const int second = node.getLeftChildIdx() + (diff <= 0 ? 0 : 1);
+                const float farSqDist = std::max(entry.minSqDist, diff * diff);
+
+                OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
+                if (farSqDist < nearestSqDist) {
+                    if (stackSize == STACK_SIZE) break;
+                    stack[stackSize++] = {second, farSqDist};      // far child goes below
+                }
+                if (stackSize == STACK_SIZE) break;
+                stack[stackSize++] = {first, entry.minSqDist};     // near child on top
+            }
+        }
+        return nearestIdx;
+    }
+
+    // Nearest region pivot (K = 1), culling by the bounding box of the pivots below each node.
+    // Children are ordered by their box distance only, so the split is not needed.
+    int getNearestRegionIdxPivotBounds(const Vector3 pos, const KDNode *nodes, float &nearestSqDist) const
+    {
+        int nearestIdx = -1;
+        nearestSqDist = FLT_MAX;
+
+        struct StackEntry {
+            int nodeIdx;
+            float minSqDist;   // squared distance from pos to the pivot box of this subtree
+        };
+        const uint STACK_SIZE = 32;
+        StackEntry stack[STACK_SIZE];
+        int stackSize = 1;
+        stack[0] = {0, 0.0f};
+
+        while (stackSize > 0) {
+            const StackEntry entry = stack[--stackSize];
+            if (entry.minSqDist >= nearestSqDist)
+                continue;
+
+            const KDNode node = nodes[entry.nodeIdx];
+            if (node.isLeaf()) {
+                const int dataIdx = node.getDataIdx();
+                const Vector3 diff = m_regionPivots[dataIdx] - pos;
+                const float sqDist = dot(diff, diff);
+                if (sqDist < nearestSqDist) {
+                    nearestSqDist = sqDist;
+                    nearestIdx = dataIdx;
+                }
+            } else {
+                const int left = node.getLeftChildIdx();
+                const StackEntry a = {left, boxSqDist(pos, m_regionPivotBounds[left])};
+                const StackEntry b = {left + 1, boxSqDist(pos, m_regionPivotBounds[left + 1])};
+                const bool pushA = a.minSqDist < nearestSqDist;
+                const bool pushB = b.minSqDist < nearestSqDist;
+
+                // push the child with the larger bound first, so the closer one is popped next
+                OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
+                if (pushA && pushB) {
+                    if (stackSize + 1 >= STACK_SIZE) break;
+                    const bool aFirst = a.minSqDist <= b.minSqDist;
+                    stack[stackSize++] = aFirst ? b : a;
+                    stack[stackSize++] = aFirst ? a : b;
+                } else if (pushA || pushB) {
+                    if (stackSize >= STACK_SIZE) break;
+                    stack[stackSize++] = pushA ? a : b;
+                }
+            }
+        }
+        return nearestIdx;
+    }
+
     uint32_t getStochKNNRegionIdx(const Vector3 pos, const KDNode* nodes, float &sample) const
     {
 #ifdef USE_TREELETS
@@ -1254,6 +1357,18 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &
             case PGL_LOOKUP_FLANN:
             {
                 return getClosestRegionIdx(m_regionKNNSearchTree, pos, &sample, id);
+                break;
+            }
+            case PGL_LOOKUP_NN:
+            {
+                float nearestSqDist;
+                return getNearestRegionIdx(pos, m_spatialSubdiv.m_nodesPtr, nearestSqDist);
+                break;
+            }
+            case PGL_LOOKUP_NN_PIVOT_REGIONS:
+            {
+                float nearestSqDist;
+                return getNearestRegionIdxPivotBounds(pos, m_spatialSubdiv.m_nodesPtr, nearestSqDist);
                 break;
             }
             default:
