@@ -72,6 +72,9 @@ typedef ManagedObject Field;
 
     OPENPGL_CORE_INTERFACE bool pglFieldTestKNNLookUp(PGLField field, pgl_point3f pos, int *visitedLeaves);
 
+    OPENPGL_CORE_INTERFACE int pglFieldRegionLookUp(PGLField field, pgl_point3f pos, PGL_LOOKUP_TYPE type);
+
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif

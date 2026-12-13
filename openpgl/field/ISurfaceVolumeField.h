@@ -62,5 +62,7 @@ struct ISurfaceVolumeField
 
     virtual bool testKnnLookup(Point3 pos, int *visitedLeafes) const = 0;
 
+    virtual int regionLookup(Point3 pos, PGL_LOOKUP_TYPE type) const = 0;
+
 };
 }  // namespace openpgl

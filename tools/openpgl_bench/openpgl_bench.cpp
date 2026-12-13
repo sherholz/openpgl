@@ -25,6 +25,7 @@ enum BenchType
     HELP = 0,
     INIT_FIELD,
     BENCH_LOOKUP,
+    BENCH_LOOKUP_RAW,
     BENCH_LOOKUP_SAMPLE,
     NONE
 };
@@ -56,6 +57,7 @@ struct BenchParams
     std::vector<std::string> samples_file_names;
     // std::string out_file_name {""};
 
+    PGL_LOOKUP_TYPE lookup_type{PGL_LOOKUP_REGION};
     unsigned int num_threads{0};
 
     PGL_DEVICE_TYPE device_type{PGL_DEVICE_TYPE_NONE};
@@ -102,6 +104,7 @@ struct BenchParams
                 break;
 
             case BENCH_LOOKUP_SAMPLE:
+            case BENCH_LOOKUP_RAW:
             case BENCH_LOOKUP:
                 if (field_file_name == "" || !file_exists(field_file_name))
                 {
@@ -158,6 +161,10 @@ bool parseCommandLine(std::list<std::string> &args, BenchParams &benchParams)
                 else if (str_type == "benchLookUp")
                 {
                     benchParams.type = BenchType::BENCH_LOOKUP;
+                }
+                else if (str_type == "benchLookUpRaw")
+                {
+                    benchParams.type = BenchType::BENCH_LOOKUP_RAW;
                 }
                 else
                 {
@@ -236,11 +243,6 @@ bool parseCommandLine(std::list<std::string> &args, BenchParams &benchParams)
                 return false;
             }
         }
-        else if (collectSamples)
-        {
-            const std::string str_samples = *it;
-            benchParams.samples_file_names.push_back(str_samples);
-        }
         else if (arg == "-threads")
         {
             collectSamples = false;
@@ -254,6 +256,25 @@ bool parseCommandLine(std::list<std::string> &args, BenchParams &benchParams)
             {
                 return false;
             }
+        }
+        else if (arg == "-lookUpType")
+        {
+            collectSamples = false;
+            ++it;
+            if (it != args.end())
+            {
+                const std::string str_field = *it;
+                benchParams.lookup_type = (PGL_LOOKUP_TYPE)std::stoi(str_field);
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else if (collectSamples)
+        {
+            const std::string str_samples = *it;
+            benchParams.samples_file_names.push_back(str_samples);
         }
         ++it;
     }
@@ -430,6 +451,88 @@ void bench_lookup_sample(BenchParams &benchParams, bool applyCosine, bool sample
     std::cout << " time: " << (timer.elapsed() / float(nSurfaceSamples * nRepetitions)) << "µs" << "\t nThreads = " << num_threads << std::endl;
 }
 
+void bench_lookup_raw(BenchParams &benchParams)
+{
+    int nThreads = benchParams.num_threads;
+    int nRepetitions = 10;
+
+    int num_threads = 0;  // tbb::info::default_concurrency();
+    if (nThreads > 0)
+    {
+        num_threads = nThreads;
+    }
+    tbb::global_control global_limit(tbb::global_control::max_allowed_parallelism, num_threads);
+    std::cout << "num_threads = " << num_threads << std::endl;
+
+    openpgl::cpp::Device device(benchParams.device_type);
+    openpgl::cpp::Field field(&device, benchParams.field_file_name);
+    openpgl::cpp::SampleStorage sampleStorage(benchParams.samples_file_names[0]);
+
+    std::cout << "Field::Validate: " << field.Validate() << std::endl;
+
+    int nSurfaceSamples = sampleStorage.GetSizeSurface();
+
+    std::cout << "Prepare Data: START" << std::endl;
+    std::mt19937_64 gen(1337);
+    std::uniform_real_distribution<float> distU(0.f, 1.f);
+
+    pgl_vec3f *positionsSurface = new pgl_vec3f[nSurfaceSamples];
+
+    for (int i = 0; i < nSurfaceSamples; i++)
+    {
+        int idx = i;
+        openpgl::cpp::SampleData sd = sampleStorage.GetSampleSurface(i);
+        positionsSurface[idx] = sd.position;
+    }
+
+    std::string strLookupType;
+    switch(benchParams.lookup_type){
+        case PGL_LOOKUP_REGION:{
+            strLookupType = "PGL_LOOKUP_REGION";
+            break;
+        }
+        case PGL_LOOKUP_KNN_LIST:{
+            strLookupType = "PGL_LOOKUP_KNN_LIST";
+            break;
+        }
+        case PGL_LOOKUP_KNN:{
+            strLookupType = "PGL_LOOKUP_KNN";
+            break;
+        }
+        case PGL_LOOKUP_KNN_PIVOT_REGIONS:{
+            strLookupType = "PGL_LOOKUP_KNN_PIVOT_REGIONS";
+            break;
+        }
+        case PGL_LOOKUP_FLANN:{
+            strLookupType = "PGL_LOOKUP_FLANN";
+            break;
+        }
+    }
+
+    std::cout << "Prepare Data: END" << std::endl;
+
+    Timer timer;
+    timer.reset();
+    int step = nSurfaceSamples / num_threads;
+    tbb::parallel_for(tbb::blocked_range<int>(0, num_threads), [&](tbb::blocked_range<int> r) {
+        for (int n = r.begin(); n < r.end(); ++n)
+        {
+            for (int m = 0; m < nRepetitions; m++)
+            {
+                int tStep = n * step;
+                for (int i = 0; i < nSurfaceSamples; i++)
+                {
+                    int idx = (i + tStep) % nSurfaceSamples;
+                    field.RegionLookUp(positionsSurface[idx], benchParams.lookup_type);
+                }
+            }
+        }
+    });
+
+    std::cout << "Field::RegionLookUp: " << strLookupType;
+    std::cout << " time: " << (timer.elapsed() / float(nSurfaceSamples * nRepetitions)) << "µs" << "\t nThreads = " << num_threads << std::endl;
+}
+
 int main(int argc, char *argv[])
 {
     std::list<std::string> args(argv, argv + argc);
@@ -457,7 +560,9 @@ int main(int argc, char *argv[])
             case BENCH_LOOKUP_SAMPLE:
                 bench_lookup_sample(benchParams, true, true);
                 break;
-
+            case BENCH_LOOKUP_RAW:
+                bench_lookup_raw(benchParams);
+                break;
             default:
                 print_help();
                 break;

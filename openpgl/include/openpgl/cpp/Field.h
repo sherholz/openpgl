@@ -128,6 +128,8 @@ struct Field
 
     bool TestKNNLookUp(pgl_point3f pos, int *visitedLeaves) const;
 
+    int RegionLookUp(pgl_point3f pos, PGL_LOOKUP_TYPE type) const;
+
     /// Checks if the spatial structure and directional distribution of this Field are similar to the ones stored in another Field.
     bool operator==(const Field &b) const;
 
@@ -250,6 +252,12 @@ OPENPGL_INLINE bool Field::TestKNNLookUp(pgl_point3f pos, int *visitedLeaves) co
 {
     OPENPGL_ASSERT(m_fieldHandle);
     return pglFieldTestKNNLookUp(m_fieldHandle, pos, visitedLeaves);
+}
+
+OPENPGL_INLINE int Field::RegionLookUp(pgl_point3f pos, PGL_LOOKUP_TYPE type) const
+{
+    OPENPGL_ASSERT(m_fieldHandle);
+    return pglFieldRegionLookUp(m_fieldHandle, pos, type);
 }
 
 }  // namespace cpp

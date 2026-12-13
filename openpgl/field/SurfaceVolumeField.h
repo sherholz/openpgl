@@ -264,6 +264,11 @@ struct SurfaceVolumeField : public ISurfaceVolumeField
         return m_surfaceField.testKnnLookup(pos, visitedLeafes);
     }
 
+    int regionLookup(Point3 pos, PGL_LOOKUP_TYPE type) const override
+    {
+        return m_surfaceField.regionLookup(pos, type);
+    }
+
    private:
     size_t m_iteration{0};
     size_t m_totalSPP{0};

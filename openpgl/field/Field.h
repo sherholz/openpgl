@@ -17,7 +17,7 @@
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_sort.h>
 #endif
-#define USE_PRECOMPUTED_NN 0
+#define USE_PRECOMPUTED_NN 1
 
 namespace openpgl
 {
@@ -474,7 +474,93 @@ struct Field
         }
     }
 
-    void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNodes, float* closestNodeDistances, int &containingRegionIdx, int &visitedLeafs) const
+void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNodes, float* closestNodeDistances, int &containingRegionIdx, int &visitedLeafs) const
+    {
+        const int MAX_KNN_NUM = 4;
+        containingRegionIdx = -1;
+        visitedLeafs = 0;
+        //int closestNodes[MAX_KNN_NUM];
+        //float closestNodeDistances[MAX_KNN_NUM];
+        int knnSize = 0;
+        float maxSqDist = FLT_MAX;
+        int maxIdx = 0;
+        float tmpMaxSqDist = 0.0f;
+
+        struct StackEntry {
+            int nodeIdx;
+            float minSqDist;   // lower bound on the squared distance from pos to this subtree
+        };
+        const uint STACK_SIZE = 32;
+        StackEntry stack[STACK_SIZE];
+        int stackSize = 1;
+        stack[0] = {0, 0.0f};
+
+        while (stackSize > 0) {
+            const StackEntry entry = stack[--stackSize];
+
+            // cull again with the current, possibly much smaller, maxSqDist
+            if (entry.minSqDist >= maxSqDist)
+                continue;
+
+            const KDNode node = nodes[entry.nodeIdx];
+
+            // TODO store bounding boxes within tree for more precise culling
+            if (node.isLeaf()) {
+                visitedLeafs++;
+                const int dataIdx = node.getDataIdx();
+                if (containingRegionIdx < 0)
+                    containingRegionIdx = dataIdx;   // first leaf = leaf containing pos
+
+                const Vector3 diff = m_regionPivots[dataIdx] - pos;
+                const float sqDist = dot(diff, diff);
+
+                if (knnSize < MAX_KNN_NUM) {
+                    closestNodes[knnSize] = dataIdx;
+                    closestNodeDistances[knnSize] = sqDist;
+
+                    if (sqDist > tmpMaxSqDist) {
+                        tmpMaxSqDist = sqDist;
+                        maxIdx = knnSize;
+                    }
+                    knnSize++;
+                    if(knnSize == MAX_KNN_NUM) {
+                        maxSqDist = tmpMaxSqDist;
+                    }
+                } else if (sqDist < maxSqDist) {
+                    closestNodeDistances[maxIdx] = sqDist;
+                    closestNodes[maxIdx] = dataIdx;
+                    maxIdx = 0;
+                    maxSqDist = closestNodeDistances[maxIdx];
+
+                    for (int i = 1; i < MAX_KNN_NUM; i++) {
+                        if (closestNodeDistances[i] > maxSqDist) {
+                            maxSqDist = closestNodeDistances[i];
+                            maxIdx = i;
+                        } 
+                    }
+                }
+            } else {
+                const uint8_t splitDim = node.getSplitDim();
+                const float pivot = node.getSplitPivot();
+                const float diff = pivot - pos[splitDim];
+                const int first  = node.getLeftChildIdx() + (diff <= 0 ? 1 : 0);
+                const int second = node.getLeftChildIdx() + (diff <= 0 ? 0 : 1);
+
+                // far child: distance to the split plane, and never less than the parent's bound
+                const float farSqDist = std::max(entry.minSqDist, diff * diff);
+
+                OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
+                if (farSqDist < maxSqDist) {
+                    if (stackSize == STACK_SIZE) break;
+                    stack[stackSize++] = {second, farSqDist};          // far child goes below
+                }
+                if (stackSize == STACK_SIZE) break;
+                stack[stackSize++] = {first, entry.minSqDist};         // near child inherits the parent's bound
+            }
+        }
+    }
+
+    void getKNNRegionIndicesPivotBounds(const Vector3 pos, const KDNode* nodes, int* closestNodes, float* closestNodeDistances, int &containingRegionIdx, int &visitedLeafs) const
     {
         const int MAX_KNN_NUM = 4;
         containingRegionIdx = -1;
@@ -1073,6 +1159,26 @@ struct Field
         return same;
     }
 
+    int getKNNCLosestRegionIdx(Point3 pos, float *sample) const 
+    {
+        int knnIds[4];
+        float sqrDists[4];
+        int containingRegionIdx;
+        int _visitedLeafs = 0;
+        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnIds, sqrDists, containingRegionIdx, _visitedLeafs);
+        return knnIds[int(4.0f * *sample)];
+    }
+
+    int getKNNCLosestRegionIdxPivotBounds(Point3 pos, float *sample) const 
+    {
+        int knnIds[4];
+        float sqrDists[4];
+        int containingRegionIdx;
+        int _visitedLeafs = 0;
+        getKNNRegionIndicesPivotBounds(pos, m_spatialSubdiv.m_nodesPtr, knnIds, sqrDists, containingRegionIdx, _visitedLeafs);
+        return knnIds[int(4.0f * *sample)];
+    }
+
     bool testKnnLookup(Point3 pos, int *visitedLeafes) const
     {
         bool valid = true;
@@ -1101,6 +1207,44 @@ struct Field
             valid = false;
         }
         return valid;
+    }
+
+    int regionLookup(Point3 pos, PGL_LOOKUP_TYPE type) const
+    {
+        float sample = 0.5f;
+        uint32_t id;
+        switch(type){
+            case PGL_LOOKUP_REGION: 
+            {
+                return m_spatialSubdiv.getDataIdxAtPos(pos);
+                break;
+            }
+            case PGL_LOOKUP_KNN_LIST: 
+            {
+                return getApproximateClosestRegionIdx(m_regionKNNSearchTree, pos, &sample, id);
+                break;
+            }
+            case PGL_LOOKUP_KNN:
+            {
+                return getKNNCLosestRegionIdx(pos, &sample);
+                break;
+            }
+            case PGL_LOOKUP_KNN_PIVOT_REGIONS:
+            {
+                return getKNNCLosestRegionIdxPivotBounds(pos, &sample);
+                break;
+            }
+            case PGL_LOOKUP_FLANN:
+            {
+                return getClosestRegionIdx(m_regionKNNSearchTree, pos, &sample, id);
+                break;
+            }
+            default:
+            {
+                break;
+            }
+        }
+        return 0;
     }
 
    private:

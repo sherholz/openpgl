@@ -267,7 +267,14 @@ extern "C" OPENPGL_DLLEXPORT bool pglFieldTestKNNLookUp(PGLField field, pgl_poin
 {
     const auto *gField = (const IGuidingField *)field;
     Point3 gpos = {pos.x, pos.y, pos.z};
-    return (PGLFieldStatistics)gField->testKnnLookup(gpos, visitedLeaves);
+    return gField->testKnnLookup(gpos, visitedLeaves);
+}
+
+extern "C" OPENPGL_DLLEXPORT int pglFieldRegionLookUp(PGLField field, pgl_point3f pos, PGL_LOOKUP_TYPE type)
+{
+    const auto *gField = (const IGuidingField *)field;
+    Point3 gpos = {pos.x, pos.y, pos.z};
+    return gField->regionLookup(gpos, type);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
