@@ -19,6 +19,9 @@
 #endif
 #define USE_PRECOMPUTED_NN 1
 
+#define OPENPGL_MAX_KNN 4
+#define OPENPGL_KNN_SIMD
+
 namespace openpgl
 {
 
@@ -68,6 +71,77 @@ struct Field
         DirectionalDistributionFactorySettings distributionFactorySettings;
         DebugSettings debugSettings;
         std::string toString() const;
+    };
+
+    struct KNNCandidates{
+#ifdef OPENPGL_KNN_SIMD
+        embree::vint4 ids;
+        embree::vfloat4 sqrDists;
+#else
+        int ids[OPENPGL_MAX_KNN];
+        float sqrDists[OPENPGL_MAX_KNN];
+#endif
+        int size{0};
+        int maxIdx{0};
+        float maxSprDist{FLT_MAX};
+#ifdef OPENPGL_KNN_SIMD
+        // write one lane by blending, without going through memory
+        inline void setLane(const int lane, const int regionIdx, const float sqrDist){
+            const embree::vboolf4 mask = embree::vint4(embree::step) == embree::vint4(lane);
+            ids = select(mask, embree::vint4(regionIdx), ids);
+            sqrDists = select(mask, embree::vfloat4(sqrDist), sqrDists);
+        }
+#endif
+        inline void insert(const int regionIdx, const float sqrDist){
+            if (size < OPENPGL_MAX_KNN) {
+#ifdef OPENPGL_KNN_SIMD
+                setLane(size, regionIdx, sqrDist);
+#else
+                ids[size] = regionIdx;
+                sqrDists[size] = sqrDist;
+#endif
+                size++;
+                if(size == OPENPGL_MAX_KNN) {
+#ifdef OPENPGL_KNN_SIMD
+                    const embree::vfloat4 vmax = embree::vreduce_max(sqrDists);                  // max broadcast to all 4 lanes
+                    maxIdx= embree::bsf(embree::movemask(sqrDists == vmax));       // first lane equal to the max
+                    maxSprDist = vmax[0];
+#else
+                    maxSprDist = sqrDists[0];
+                    for(int i = 1;i < OPENPGL_MAX_KNN; i++) {
+                        if(sqrDists[i] > maxSprDist) {
+                            maxSprDist = sqrDists[i];
+                            maxIdx = i;
+                        }
+                    }
+#endif
+                }
+            } else if (sqrDist < maxSprDist){
+#ifdef OPENPGL_KNN_SIMD
+                setLane(maxIdx, regionIdx, sqrDist);
+#else
+                sqrDists[maxIdx] = sqrDist;
+                ids[maxIdx] = regionIdx;
+#endif
+#ifdef OPENPGL_KNN_SIMD
+                const embree::vfloat4 vmax = embree::vreduce_max(sqrDists);                  // max broadcast to all 4 lanes
+                maxIdx= embree::bsf(embree::movemask(sqrDists == vmax));       // first lane equal to the max
+                maxSprDist = vmax[0];
+#else
+                maxIdx = 0;
+                maxSprDist = sqrDists[maxIdx];
+
+                for (int i = 1; i < OPENPGL_MAX_KNN; i++) {
+                    if (sqrDists[i] > maxSprDist) {
+                        maxSprDist = sqrDists[i];
+                        maxIdx = i;
+                    } 
+                }
+#endif
+            }
+        }
+
+        inline float worstSprDist() const { return maxSprDist;}
     };
 
    public:
@@ -474,17 +548,10 @@ struct Field
         }
     }
 
-void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNodes, float* closestNodeDistances, int &containingRegionIdx, int &visitedLeafs) const
+void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &knnCandidates, int &containingRegionIdx, int &visitedLeafs) const
     {
-        const int MAX_KNN_NUM = 4;
         containingRegionIdx = -1;
         visitedLeafs = 0;
-        //int closestNodes[MAX_KNN_NUM];
-        //float closestNodeDistances[MAX_KNN_NUM];
-        int knnSize = 0;
-        float maxSqDist = FLT_MAX;
-        int maxIdx = 0;
-        float tmpMaxSqDist = 0.0f;
 
         struct StackEntry {
             int nodeIdx;
@@ -499,7 +566,7 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
             const StackEntry entry = stack[--stackSize];
 
             // cull again with the current, possibly much smaller, maxSqDist
-            if (entry.minSqDist >= maxSqDist)
+            if (entry.minSqDist >= knnCandidates.maxSprDist)
                 continue;
 
             const KDNode node = nodes[entry.nodeIdx];
@@ -514,31 +581,7 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
                 const Vector3 diff = m_regionPivots[dataIdx] - pos;
                 const float sqDist = dot(diff, diff);
 
-                if (knnSize < MAX_KNN_NUM) {
-                    closestNodes[knnSize] = dataIdx;
-                    closestNodeDistances[knnSize] = sqDist;
-
-                    if (sqDist > tmpMaxSqDist) {
-                        tmpMaxSqDist = sqDist;
-                        maxIdx = knnSize;
-                    }
-                    knnSize++;
-                    if(knnSize == MAX_KNN_NUM) {
-                        maxSqDist = tmpMaxSqDist;
-                    }
-                } else if (sqDist < maxSqDist) {
-                    closestNodeDistances[maxIdx] = sqDist;
-                    closestNodes[maxIdx] = dataIdx;
-                    maxIdx = 0;
-                    maxSqDist = closestNodeDistances[maxIdx];
-
-                    for (int i = 1; i < MAX_KNN_NUM; i++) {
-                        if (closestNodeDistances[i] > maxSqDist) {
-                            maxSqDist = closestNodeDistances[i];
-                            maxIdx = i;
-                        } 
-                    }
-                }
+                knnCandidates.insert(dataIdx, sqDist);
             } else {
                 const uint8_t splitDim = node.getSplitDim();
                 const float pivot = node.getSplitPivot();
@@ -550,7 +593,7 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
                 const float farSqDist = std::max(entry.minSqDist, diff * diff);
 
                 OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
-                if (farSqDist < maxSqDist) {
+                if (farSqDist < knnCandidates.maxSprDist) {
                     if (stackSize == STACK_SIZE) break;
                     stack[stackSize++] = {second, farSqDist};          // far child goes below
                 }
@@ -560,17 +603,10 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
         }
     }
 
-    void getKNNRegionIndicesPivotBounds(const Vector3 pos, const KDNode* nodes, int* closestNodes, float* closestNodeDistances, int &containingRegionIdx, int &visitedLeafs) const
+    void getKNNRegionIndicesPivotBounds(const Vector3 pos, const KDNode* nodes, KNNCandidates &knnCandidates, int &containingRegionIdx, int &visitedLeafs) const
     {
-        const int MAX_KNN_NUM = 4;
         containingRegionIdx = -1;
         visitedLeafs = 0;
-        //int closestNodes[MAX_KNN_NUM];
-        //float closestNodeDistances[MAX_KNN_NUM];
-        int knnSize = 0;
-        float maxSqDist = FLT_MAX;
-        int maxIdx = 0;
-        float tmpMaxSqDist = 0.0f;
 
         struct StackEntry {
             int nodeIdx;
@@ -586,7 +622,7 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
             const StackEntry entry = stack[--stackSize];
 
             // cull again with the current, possibly much smaller, maxSqDist
-            if (!entry.onPath && entry.minSqDist >= maxSqDist)
+            if (!entry.onPath && entry.minSqDist >= knnCandidates.maxSprDist)
                 continue;
 
             const KDNode node = nodes[entry.nodeIdx];
@@ -599,32 +635,9 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
 
                 const Vector3 diff = m_regionPivots[dataIdx] - pos;
                 const float sqDist = dot(diff, diff);
+                
+                knnCandidates.insert(dataIdx, sqDist);
 
-                if (knnSize < MAX_KNN_NUM) {
-                    closestNodes[knnSize] = dataIdx;
-                    closestNodeDistances[knnSize] = sqDist;
-
-                    if (sqDist > tmpMaxSqDist) {
-                        tmpMaxSqDist = sqDist;
-                        maxIdx = knnSize;
-                    }
-                    knnSize++;
-                    if(knnSize == MAX_KNN_NUM) {
-                        maxSqDist = tmpMaxSqDist;
-                    }
-                } else if (sqDist < maxSqDist) {
-                    closestNodeDistances[maxIdx] = sqDist;
-                    closestNodes[maxIdx] = dataIdx;
-                    maxIdx = 0;
-                    maxSqDist = closestNodeDistances[maxIdx];
-
-                    for (int i = 1; i < MAX_KNN_NUM; i++) {
-                        if (closestNodeDistances[i] > maxSqDist) {
-                            maxSqDist = closestNodeDistances[i];
-                            maxIdx = i;
-                        } 
-                    }
-                }
             } else {
                 const uint8_t splitDim = node.getSplitDim();
                 const float pivot = node.getSplitPivot();
@@ -635,8 +648,8 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
                 // lower bounds: distance from pos to the pivot box of each child
                 const StackEntry nearEntry = {first, boxSqDist(pos, m_regionPivotBounds[first]), entry.onPath};
                 const StackEntry farEntry = {second, boxSqDist(pos, m_regionPivotBounds[second]), false};
-                const bool pushNear = nearEntry.onPath || nearEntry.minSqDist < maxSqDist;
-                const bool pushFar = farEntry.minSqDist < maxSqDist;
+                const bool pushNear = nearEntry.onPath || nearEntry.minSqDist < knnCandidates.maxSprDist;
+                const bool pushFar = farEntry.minSqDist < knnCandidates.maxSprDist;
 
                 // push the child with the larger bound first, so the closer one is popped next
                 OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
@@ -1161,22 +1174,20 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
 
     int getKNNCLosestRegionIdx(Point3 pos, float *sample) const 
     {
-        int knnIds[4];
-        float sqrDists[4];
+        KNNCandidates knnCandidates;
         int containingRegionIdx;
         int _visitedLeafs = 0;
-        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnIds, sqrDists, containingRegionIdx, _visitedLeafs);
-        return knnIds[int(4.0f * *sample)];
+        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnCandidates, containingRegionIdx, _visitedLeafs);
+        return knnCandidates.ids[int(float(OPENPGL_MAX_KNN) * *sample)];
     }
 
     int getKNNCLosestRegionIdxPivotBounds(Point3 pos, float *sample) const 
     {
-        int knnIds[4];
-        float sqrDists[4];
+        KNNCandidates knnCandidates;
         int containingRegionIdx;
         int _visitedLeafs = 0;
-        getKNNRegionIndicesPivotBounds(pos, m_spatialSubdiv.m_nodesPtr, knnIds, sqrDists, containingRegionIdx, _visitedLeafs);
-        return knnIds[int(4.0f * *sample)];
+        getKNNRegionIndicesPivotBounds(pos, m_spatialSubdiv.m_nodesPtr, knnCandidates, containingRegionIdx, _visitedLeafs);
+        return knnCandidates.ids[int(float(OPENPGL_MAX_KNN) * *sample)];
     }
 
     bool testKnnLookup(Point3 pos, int *visitedLeafes) const
@@ -1188,9 +1199,15 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNod
         bruteForceKNN(pos, m_spatialSubdiv.m_nodesPtr, m_spatialSubdiv.m_nodes.size(),knnIds, sqrDists);
         int knnIds2[4];
         float sqrDists2[4];
+        KNNCandidates knnCandidates;
         int containingRegionIdx;
         int _visitedLeafs = 0;
-        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnIds2, sqrDists2, containingRegionIdx, _visitedLeafs);
+        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnCandidates, containingRegionIdx, _visitedLeafs);
+        for(int i = 0; i < 4; i++)
+        {
+            knnIds2[i] = knnCandidates.ids[i];
+            sqrDists2[i] = knnCandidates.sqrDists[i];
+        }
         *visitedLeafes = _visitedLeafs;
         sortKNNIndices(knnIds, sqrDists);
         sortKNNIndices(knnIds2, sqrDists2);
