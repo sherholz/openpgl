@@ -442,12 +442,13 @@ struct Field
 
         struct StackEntry {
             int nodeIdx;
-            float minSqDist;   // lower bound on the squared distance from pos to this subtree
+            float minSqDist;   // squared distance from pos to this node's cell
+            float off[3];      // per-axis offset from pos to this node's cell (0 if pos is inside on that axis)
         };
         const uint STACK_SIZE = 32;
         StackEntry stack[STACK_SIZE];
         int stackSize = 1;
-        stack[0] = {0, 0.0f};
+        stack[0] = {0, 0.0f, {0.0f, 0.0f, 0.0f}};
 
         while (stackSize > 0) {
             const StackEntry entry = stack[--stackSize];
@@ -500,16 +501,24 @@ struct Field
                 const int first  = node.getLeftChildIdx() + (diff <= 0 ? 1 : 0);
                 const int second = node.getLeftChildIdx() + (diff <= 0 ? 0 : 1);
 
-                // far child: distance to the split plane, and never less than the parent's bound
-                const float farSqDist = std::max(entry.minSqDist, diff * diff);
+                // far child: incremental distance (Arya & Mount), replace this axis' old offset
+                // by the distance to the split plane
+                const float oldOff = entry.off[splitDim];
+                const float farSqDist = entry.minSqDist - oldOff * oldOff + diff * diff;
 
                 OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
                 if (farSqDist < maxSqDist) {
                     if (stackSize == STACK_SIZE) break;
-                    stack[stackSize++] = {second, farSqDist};          // far child goes below
+                    StackEntry farEntry = entry;
+                    farEntry.nodeIdx = second;
+                    farEntry.minSqDist = farSqDist;
+                    farEntry.off[splitDim] = diff;
+                    stack[stackSize++] = farEntry;      // far child goes below
                 }
                 if (stackSize == STACK_SIZE) break;
-                stack[stackSize++] = {first, entry.minSqDist};         // near child inherits the parent's bound
+                StackEntry nearEntry = entry;           // near child: same cell distance and offsets
+                nearEntry.nodeIdx = first;
+                stack[stackSize++] = nearEntry;
             }
         }
     }
