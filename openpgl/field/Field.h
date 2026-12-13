@@ -264,6 +264,7 @@ struct Field
         m_spatialSubdiv = SpatialStructure();
         m_regionStorageContainer.clear();
         m_regionKNNSearchTree.reset();
+        m_regionKNNSearchTree.reset();
     }
 
     size_t getIteration() const
@@ -347,6 +348,7 @@ struct Field
         {
             m_regionKNNSearchTree.buildRegionNeighbours();
         }
+        updateRegionPivotsAndBounds();
     }
 
     bool isValid() const
@@ -385,6 +387,50 @@ struct Field
             m_sceneBounds.upper = center + 3.0f * (m_sceneBounds.upper - center);
             m_isSceneBoundsSet = true;
         }
+    }
+
+    // Copies the region pivots into a compact array and computes, for every tree node,
+    // the bounding box of the pivots of all regions below it. The KNN search uses these
+    // boxes to cull subtrees. Must be called whenever the tree or the pivots change.
+    void updateRegionPivotsAndBounds()
+    {
+        m_regionPivots.resize(m_regionStorageContainer.size());
+        for (size_t i = 0; i < m_regionStorageContainer.size(); i++)
+        {
+            m_regionPivots[i] = m_regionStorageContainer[i].first.sampleStatistics.getMean();
+        }
+
+        m_regionPivotBounds.resize(m_spatialSubdiv.m_nodes.size());
+        if (!m_spatialSubdiv.m_nodes.empty() && !m_regionPivots.empty())
+        {
+            computePivotBounds(0);
+        }
+    }
+
+    BBox computePivotBounds(const uint32_t nodeIdx)
+    {
+        const KDNode &node = m_spatialSubdiv.m_nodes[nodeIdx];
+        BBox bounds;
+        if (node.isLeaf())
+        {
+            const Point3 &pivot = m_regionPivots[node.getDataIdx()];
+            bounds = BBox(pivot, pivot);
+        }
+        else
+        {
+            const uint32_t leftIdx = node.getLeftChildIdx();
+            bounds = computePivotBounds(leftIdx);
+            bounds.extend(computePivotBounds(leftIdx + 1));
+        }
+        m_regionPivotBounds[nodeIdx] = bounds;
+        return bounds;
+    }
+
+    // squared distance from pos to the box (0 if pos is inside)
+    static inline float boxSqDist(const Vector3 &pos, const BBox &box)
+    {
+        const Vector3 d = embree::max(embree::max(box.lower - pos, pos - box.upper), Vector3(0.0f));
+        return dot(d, d);
     }
 
     void bruteForceKNN(const Vector3 pos, const KDNode* nodes, int nNodes, int *closestNodes, float *closestNodeDistances) const
@@ -442,31 +488,30 @@ struct Field
 
         struct StackEntry {
             int nodeIdx;
-            float minSqDist;   // squared distance from pos to this node's cell
-            float off[3];      // per-axis offset from pos to this node's cell (0 if pos is inside on that axis)
+            float minSqDist;   // squared distance from pos to the bounding box of the pivots below this node
+            bool onPath;       // the node's cell contains pos: never culled, so the containing leaf is always found
         };
         const uint STACK_SIZE = 32;
         StackEntry stack[STACK_SIZE];
         int stackSize = 1;
-        stack[0] = {0, 0.0f, {0.0f, 0.0f, 0.0f}};
+        stack[0] = {0, 0.0f, true};
 
         while (stackSize > 0) {
             const StackEntry entry = stack[--stackSize];
 
             // cull again with the current, possibly much smaller, maxSqDist
-            if (entry.minSqDist >= maxSqDist)
+            if (!entry.onPath && entry.minSqDist >= maxSqDist)
                 continue;
 
             const KDNode node = nodes[entry.nodeIdx];
 
-            // TODO store bounding boxes within tree for more precise culling
             if (node.isLeaf()) {
                 visitedLeafs++;
                 const int dataIdx = node.getDataIdx();
-                if (containingRegionIdx < 0)
-                    containingRegionIdx = dataIdx;   // first leaf = leaf containing pos
+                if (entry.onPath)
+                    containingRegionIdx = dataIdx;
 
-                const Vector3 diff = m_regionStorageContainer[dataIdx].first.distribution._pivotPosition - pos;
+                const Vector3 diff = m_regionPivots[dataIdx] - pos;
                 const float sqDist = dot(diff, diff);
 
                 if (knnSize < MAX_KNN_NUM) {
@@ -501,24 +546,23 @@ struct Field
                 const int first  = node.getLeftChildIdx() + (diff <= 0 ? 1 : 0);
                 const int second = node.getLeftChildIdx() + (diff <= 0 ? 0 : 1);
 
-                // far child: incremental distance (Arya & Mount), replace this axis' old offset
-                // by the distance to the split plane
-                const float oldOff = entry.off[splitDim];
-                const float farSqDist = entry.minSqDist - oldOff * oldOff + diff * diff;
+                // lower bounds: distance from pos to the pivot box of each child
+                const StackEntry nearEntry = {first, boxSqDist(pos, m_regionPivotBounds[first]), entry.onPath};
+                const StackEntry farEntry = {second, boxSqDist(pos, m_regionPivotBounds[second]), false};
+                const bool pushNear = nearEntry.onPath || nearEntry.minSqDist < maxSqDist;
+                const bool pushFar = farEntry.minSqDist < maxSqDist;
 
+                // push the child with the larger bound first, so the closer one is popped next
                 OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
-                if (farSqDist < maxSqDist) {
-                    if (stackSize == STACK_SIZE) break;
-                    StackEntry farEntry = entry;
-                    farEntry.nodeIdx = second;
-                    farEntry.minSqDist = farSqDist;
-                    farEntry.off[splitDim] = diff;
-                    stack[stackSize++] = farEntry;      // far child goes below
+                if (pushNear && pushFar) {
+                    if (stackSize + 1 >= STACK_SIZE) break;
+                    const bool nearFirst = nearEntry.minSqDist <= farEntry.minSqDist;
+                    stack[stackSize++] = nearFirst ? farEntry : nearEntry;
+                    stack[stackSize++] = nearFirst ? nearEntry : farEntry;
+                } else if (pushNear || pushFar) {
+                    if (stackSize >= STACK_SIZE) break;
+                    stack[stackSize++] = pushNear ? nearEntry : farEntry;
                 }
-                if (stackSize == STACK_SIZE) break;
-                StackEntry nearEntry = entry;           // near child: same cell distance and offsets
-                nearEntry.nodeIdx = first;
-                stack[stackSize++] = nearEntry;
             }
         }
     }
@@ -625,6 +669,7 @@ struct Field
                 m_regionKNNSearchTree.buildRegionNeighbours();
             }
         }
+        updateRegionPivotsAndBounds();
     }
 
     inline void updateSpatialStructure(SampleContainerInternal &samples, ZeroValueSampleContainerInternal &zeroValueSamples)
@@ -640,6 +685,7 @@ struct Field
                 m_regionKNNSearchTree.buildRegionNeighbours();
             }
         }
+        updateRegionPivotsAndBounds();
     }
 
     inline void fitRegions(SampleContainerInternal &samples, [[maybe_unused]] ZeroValueSampleContainerInternal &zeroValueSamples)
@@ -1049,6 +1095,11 @@ struct Field
             std::cout << knnToString(knnIds, sqrDists) << std::endl;
             std::cout << knnToString(knnIds2, sqrDists2) << std::endl;
         }
+        if (containingRegionIdx != (int)m_spatialSubdiv.getDataIdxAtPos(pos))
+        {
+            std::cout << "containing region mismatch: " << containingRegionIdx << " != " << m_spatialSubdiv.getDataIdxAtPos(pos) << std::endl;
+            valid = false;
+        }
         return valid;
     }
 
@@ -1089,6 +1140,11 @@ struct Field
     bool m_useStochasticNNLookUp{false};
     bool m_useISNNLookUp{false};
     KNearestRegionsSearchTree<Vecsize> m_regionKNNSearchTree;
+
+    // compact copy of the region pivots, indexed by region (data) index
+    std::vector<Point3> m_regionPivots;
+    // bounding box of the pivots of all regions below each tree node, indexed by node index
+    std::vector<BBox> m_regionPivotBounds;
 
     SampleContainerInternal samples_;
     ZeroValueSampleContainerInternal zeroValueSamples_;
