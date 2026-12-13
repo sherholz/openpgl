@@ -70,7 +70,7 @@ typedef ManagedObject Field;
 
     OPENPGL_CORE_INTERFACE bool pglFieldValidateDistributionPivots(PGLField field);
 
-    OPENPGL_CORE_INTERFACE bool pglFieldTestKNNLookUp(PGLField field, pgl_point3f pos);
+    OPENPGL_CORE_INTERFACE bool pglFieldTestKNNLookUp(PGLField field, pgl_point3f pos, int *visitedLeaves);
 
 #ifdef __cplusplus
 }  // extern "C"

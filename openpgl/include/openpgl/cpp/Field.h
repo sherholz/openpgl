@@ -126,7 +126,7 @@ struct Field
 
     bool ValidateDistributionPivots() const;
 
-    bool TestKNNLookUp(pgl_point3f pos) const;
+    bool TestKNNLookUp(pgl_point3f pos, int *visitedLeaves) const;
 
     /// Checks if the spatial structure and directional distribution of this Field are similar to the ones stored in another Field.
     bool operator==(const Field &b) const;
@@ -246,10 +246,10 @@ OPENPGL_INLINE bool Field::ValidateDistributionPivots() const
     return pglFieldValidateDistributionPivots(m_fieldHandle);
 }
 
-OPENPGL_INLINE bool Field::TestKNNLookUp(pgl_point3f pos) const
+OPENPGL_INLINE bool Field::TestKNNLookUp(pgl_point3f pos, int *visitedLeaves) const
 {
     OPENPGL_ASSERT(m_fieldHandle);
-    return pglFieldTestKNNLookUp(m_fieldHandle, pos);
+    return pglFieldTestKNNLookUp(m_fieldHandle, pos, visitedLeaves);
 }
 
 }  // namespace cpp

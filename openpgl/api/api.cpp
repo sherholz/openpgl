@@ -263,11 +263,11 @@ extern "C" OPENPGL_DLLEXPORT bool pglFieldValidateDistributionPivots(PGLField fi
     return (PGLFieldStatistics)gField->validateDistributionPivots();
 }
 
-extern "C" OPENPGL_DLLEXPORT bool pglFieldTestKNNLookUp(PGLField field, pgl_point3f pos)
+extern "C" OPENPGL_DLLEXPORT bool pglFieldTestKNNLookUp(PGLField field, pgl_point3f pos, int *visitedLeaves)
 {
     const auto *gField = (const IGuidingField *)field;
     Point3 gpos = {pos.x, pos.y, pos.z};
-    return (PGLFieldStatistics)gField->testKnnLookup(gpos);
+    return (PGLFieldStatistics)gField->testKnnLookup(gpos, visitedLeaves);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

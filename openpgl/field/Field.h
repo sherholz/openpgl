@@ -428,13 +428,16 @@ struct Field
         }
     }
 
-    void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNodes, float* closestNodeDistances) const
+    void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int* closestNodes, float* closestNodeDistances, int &containingRegionIdx, int &visitedLeafs) const
     {
         const int MAX_KNN_NUM = 4;
+        containingRegionIdx = -1;
+        visitedLeafs = 0;
         //int closestNodes[MAX_KNN_NUM];
         //float closestNodeDistances[MAX_KNN_NUM];
         int knnSize = 0;
         float maxSqDist = FLT_MAX;
+        int maxIdx = 0;
         float tmpMaxSqDist = 0.0f;
         const uint STACK_SIZE = 32;
         int stack[STACK_SIZE];
@@ -446,36 +449,38 @@ struct Field
 
             // TODO store bounding boxes within tree for more precise culling
             if (node.isLeaf()) {
+                visitedLeafs++;
                 const int dataIdx = node.getDataIdx();
+                if (containingRegionIdx < 0)
+                    containingRegionIdx = dataIdx;   // first leaf = leaf containing pos
+
                 const Vector3 diff = m_regionStorageContainer[dataIdx].first.distribution._pivotPosition - pos;
                 const float sqDist = dot(diff, diff);
 
                 if (knnSize < MAX_KNN_NUM) {
                     closestNodes[knnSize] = dataIdx;
                     closestNodeDistances[knnSize] = sqDist;
+
+                    if (sqDist > tmpMaxSqDist) {
+                        tmpMaxSqDist = sqDist;
+                        maxIdx = knnSize;
+                    }
                     knnSize++;
-                    tmpMaxSqDist = sqDist > tmpMaxSqDist ? sqDist : tmpMaxSqDist;
                     if(knnSize == MAX_KNN_NUM) {
                         maxSqDist = tmpMaxSqDist;
                     }
                 } else if (sqDist < maxSqDist) {
-                    float maxSqDist1 = sqDist;
-                    float maxSqDist2 = -1;
-                    int maxI1 = MAX_KNN_NUM;
-                    for (int i = 0; i < MAX_KNN_NUM; i++) {
-                        if (closestNodeDistances[i] > maxSqDist1) {
-                            maxSqDist2 = maxSqDist1;
-                            maxSqDist1 = closestNodeDistances[i];
-                            maxI1 = i;
-                        } else if (closestNodeDistances[i] > maxSqDist2) {
-                            maxSqDist2 = closestNodeDistances[i];
-                        }
+                    closestNodeDistances[maxIdx] = sqDist;
+                    closestNodes[maxIdx] = dataIdx;
+                    maxIdx = 0;
+                    maxSqDist = closestNodeDistances[maxIdx];
+
+                    for (int i = 1; i < MAX_KNN_NUM; i++) {
+                        if (closestNodeDistances[i] > maxSqDist) {
+                            maxSqDist = closestNodeDistances[i];
+                            maxIdx = i;
+                        } 
                     }
-                    if (maxI1 < MAX_KNN_NUM) {
-                        closestNodes[maxI1] = dataIdx;
-                        closestNodeDistances[maxI1] = sqDist;
-                    }
-                    maxSqDist = maxSqDist2;
                 }
             } else {
                 const uint8_t splitDim = node.getSplitDim();
@@ -484,13 +489,13 @@ struct Field
                 const int first  = node.getLeftChildIdx() + (diff <= 0 ? 1 : 0);
                 const int second = node.getLeftChildIdx() + (diff <= 0 ? 0 : 1);
                 
-                stack[stackSize++] = first;
+                OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
                 if (diff * diff < maxSqDist) {
-                    if (stackSize == STACK_SIZE) {
-                        break; // abort, cannot continue further
-                    }
-                    stack[stackSize++] = second;
+                    if (stackSize == STACK_SIZE) break;
+                    stack[stackSize++] = second;     // far child goes below
                 }
+                if (stackSize == STACK_SIZE) break;
+                stack[stackSize++] = first; 
             }
         }
     }
@@ -999,7 +1004,7 @@ struct Field
         return same;
     }
 
-    bool testKnnLookup(Point3 pos) const
+    bool testKnnLookup(Point3 pos, int *visitedLeafes) const
     {
         bool valid = true;
 
@@ -1008,8 +1013,10 @@ struct Field
         bruteForceKNN(pos, m_spatialSubdiv.m_nodesPtr, m_spatialSubdiv.m_nodes.size(),knnIds, sqrDists);
         int knnIds2[4];
         float sqrDists2[4];
-        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnIds2, sqrDists2);
-
+        int containingRegionIdx;
+        int _visitedLeafs = 0;
+        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnIds2, sqrDists2, containingRegionIdx, _visitedLeafs);
+        *visitedLeafes = _visitedLeafs;
         sortKNNIndices(knnIds, sqrDists);
         sortKNNIndices(knnIds2, sqrDists2);
 

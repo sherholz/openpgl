@@ -60,7 +60,7 @@ struct ISurfaceVolumeField
 
     virtual bool validateDistributionPivots() const = 0;
 
-    virtual bool testKnnLookup(Point3 pos) const = 0;
+    virtual bool testKnnLookup(Point3 pos, int *visitedLeafes) const = 0;
 
 };
 }  // namespace openpgl

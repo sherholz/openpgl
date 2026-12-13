@@ -803,11 +803,16 @@ void debug_knn(DebugParams &debugParams)
     openpgl::cpp::SampleStorage sampleStorage(debugParams.samples_file_names[0]);
     std::cout << "Debug KNN:" << std::endl;
 
+    int sumVisitedLeaves = 0;
     for (int i = 0; i < sampleStorage.GetSizeSurface(); i++ )
     {
         openpgl::cpp::SampleData sample = sampleStorage.GetSampleSurface(i);
-        field.TestKNNLookUp(sample.position);
+        int visitedLeaves;
+        field.TestKNNLookUp(sample.position, &visitedLeaves);
+        sumVisitedLeaves += visitedLeaves;
     }
+
+     std::cout << "Avg. visited leaves:" << (float(sumVisitedLeaves)) / (float(sampleStorage.GetSizeSurface())) << std::endl;
 }
 
 int main(int argc, char *argv[])

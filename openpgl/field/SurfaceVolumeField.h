@@ -259,9 +259,9 @@ struct SurfaceVolumeField : public ISurfaceVolumeField
         return valid;
     }
 
-    bool testKnnLookup(Point3 pos) const override
+    bool testKnnLookup(Point3 pos, int *visitedLeafes) const override
     {
-        return m_surfaceField.testKnnLookup(pos);
+        return m_surfaceField.testKnnLookup(pos, visitedLeafes);
     }
 
    private:
