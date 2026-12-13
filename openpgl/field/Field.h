@@ -439,13 +439,24 @@ struct Field
         float maxSqDist = FLT_MAX;
         int maxIdx = 0;
         float tmpMaxSqDist = 0.0f;
+
+        struct StackEntry {
+            int nodeIdx;
+            float minSqDist;   // lower bound on the squared distance from pos to this subtree
+        };
         const uint STACK_SIZE = 32;
-        int stack[STACK_SIZE];
+        StackEntry stack[STACK_SIZE];
         int stackSize = 1;
-        stack[0] = 0;
+        stack[0] = {0, 0.0f};
+
         while (stackSize > 0) {
-            const int nodeIdx = stack[--stackSize];
-            const KDNode node = nodes[nodeIdx];
+            const StackEntry entry = stack[--stackSize];
+
+            // cull again with the current, possibly much smaller, maxSqDist
+            if (entry.minSqDist >= maxSqDist)
+                continue;
+
+            const KDNode node = nodes[entry.nodeIdx];
 
             // TODO store bounding boxes within tree for more precise culling
             if (node.isLeaf()) {
@@ -488,14 +499,17 @@ struct Field
                 const float diff = pivot - pos[splitDim];
                 const int first  = node.getLeftChildIdx() + (diff <= 0 ? 1 : 0);
                 const int second = node.getLeftChildIdx() + (diff <= 0 ? 0 : 1);
-                
+
+                // far child: distance to the split plane, and never less than the parent's bound
+                const float farSqDist = std::max(entry.minSqDist, diff * diff);
+
                 OPENPGL_ASSERT(stackSize + 1 < STACK_SIZE);
-                if (diff * diff < maxSqDist) {
+                if (farSqDist < maxSqDist) {
                     if (stackSize == STACK_SIZE) break;
-                    stack[stackSize++] = second;     // far child goes below
+                    stack[stackSize++] = {second, farSqDist};          // far child goes below
                 }
                 if (stackSize == STACK_SIZE) break;
-                stack[stackSize++] = first; 
+                stack[stackSize++] = {first, entry.minSqDist};         // near child inherits the parent's bound
             }
         }
     }
