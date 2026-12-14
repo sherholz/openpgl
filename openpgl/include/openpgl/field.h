@@ -74,6 +74,9 @@ typedef ManagedObject Field;
 
     OPENPGL_CORE_INTERFACE int pglFieldRegionLookUp(PGLField field, pgl_point3f pos, PGL_LOOKUP_TYPE type);
 
+    OPENPGL_CORE_INTERFACE void pglFieldSetLookUpTypep(PGLField field, PGL_LOOKUP_TYPE type, float scale);
+
+
 
 #ifdef __cplusplus
 }  // extern "C"

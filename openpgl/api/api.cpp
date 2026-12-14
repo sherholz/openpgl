@@ -277,6 +277,12 @@ extern "C" OPENPGL_DLLEXPORT int pglFieldRegionLookUp(PGLField field, pgl_point3
     return gField->regionLookup(gpos, type);
 }
 
+extern "C" OPENPGL_DLLEXPORT void pglFieldSetLookUpType(PGLField field, PGL_LOOKUP_TYPE type, float scale)
+{
+    auto *gField = (IGuidingField *)field;
+    gField->setLookupType(type, scale);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // SampleStorage //////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////

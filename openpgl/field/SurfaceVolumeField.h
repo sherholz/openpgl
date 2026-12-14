@@ -269,6 +269,11 @@ struct SurfaceVolumeField : public ISurfaceVolumeField
         return m_surfaceField.regionLookup(pos, type);
     }
 
+    void setLookupType(PGL_LOOKUP_TYPE type, float scale) override {
+        m_surfaceField.setLookupType(type, scale);
+        m_volumeField.setLookupType(type, scale);
+    }
+
    private:
     size_t m_iteration{0};
     size_t m_totalSPP{0};

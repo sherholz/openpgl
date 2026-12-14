@@ -64,5 +64,6 @@ struct ISurfaceVolumeField
 
     virtual int regionLookup(Point3 pos, PGL_LOOKUP_TYPE type) const = 0;
 
+    virtual void setLookupType(PGL_LOOKUP_TYPE type, float scale) = 0;
 };
 }  // namespace openpgl
