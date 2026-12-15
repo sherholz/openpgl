@@ -205,10 +205,9 @@ struct Field
                     }
                     case PGL_LOOKUP_KNN:
                     {
-                        KNNCandidates knnCandidates;
                         int containingRegionIdx;
                         int _visitedLeafs = 0;
-                        getKNNRegionIndices(p, m_spatialSubdiv.m_nodesPtr, knnCandidates, containingRegionIdx, _visitedLeafs);
+                        KNNCandidates knnCandidates = getKNNRegionIndices(p, m_spatialSubdiv.m_nodesPtr, containingRegionIdx, _visitedLeafs);
                         int knnId = knnCandidates.ids[int(float(OPENPGL_MAX_KNN) * *sample1D)];
                         return &m_regionStorageContainer[knnId].first;
                         break;
@@ -581,8 +580,9 @@ struct Field
         }
     }
 
-void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &knnCandidates, int &containingRegionIdx, int &visitedLeafs) const
+KNNCandidates getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, int &containingRegionIdx, int &visitedLeafs) const
     {
+        KNNCandidates knnCandidates;
         containingRegionIdx = -1;
         visitedLeafs = 0;
 
@@ -634,10 +634,12 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &
                 stack[stackSize++] = {first, entry.minSqDist};         // near child inherits the parent's bound
             }
         }
+        return knnCandidates;
     }
 
-    void getKNNRegionIndicesPivotBounds(const Vector3 pos, const KDNode* nodes, KNNCandidates &knnCandidates, int &containingRegionIdx, int &visitedLeafs) const
+    KNNCandidates getKNNRegionIndicesPivotBounds(const Vector3 pos, const KDNode* nodes, int &containingRegionIdx, int &visitedLeafs) const
     {
+        KNNCandidates knnCandidates;
         containingRegionIdx = -1;
         visitedLeafs = 0;
 
@@ -697,6 +699,7 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &
                 }
             }
         }
+        return knnCandidates;
     }
 
     // Nearest region pivot (K = 1): returns its region index and squared distance.
@@ -1308,19 +1311,17 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &
 
     int getKNNCLosestRegionIdx(Point3 pos, float *sample) const 
     {
-        KNNCandidates knnCandidates;
         int containingRegionIdx;
         int _visitedLeafs = 0;
-        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnCandidates, containingRegionIdx, _visitedLeafs);
+        KNNCandidates knnCandidates = getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, containingRegionIdx, _visitedLeafs);
         return knnCandidates.ids[int(float(OPENPGL_MAX_KNN) * *sample)];
     }
 
     int getKNNCLosestRegionIdxPivotBounds(Point3 pos, float *sample) const 
     {
-        KNNCandidates knnCandidates;
         int containingRegionIdx;
         int _visitedLeafs = 0;
-        getKNNRegionIndicesPivotBounds(pos, m_spatialSubdiv.m_nodesPtr, knnCandidates, containingRegionIdx, _visitedLeafs);
+        KNNCandidates knnCandidates = getKNNRegionIndicesPivotBounds(pos, m_spatialSubdiv.m_nodesPtr, containingRegionIdx, _visitedLeafs);
         return knnCandidates.ids[int(float(OPENPGL_MAX_KNN) * *sample)];
     }
 
@@ -1333,10 +1334,9 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &
         bruteForceKNN(pos, m_spatialSubdiv.m_nodesPtr, m_spatialSubdiv.m_nodes.size(),knnIds, sqrDists);
         int knnIds2[4];
         float sqrDists2[4];
-        KNNCandidates knnCandidates;
         int containingRegionIdx;
         int _visitedLeafs = 0;
-        getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, knnCandidates, containingRegionIdx, _visitedLeafs);
+        KNNCandidates knnCandidates = getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, containingRegionIdx, _visitedLeafs);
         for(int i = 0; i < 4; i++)
         {
             knnIds2[i] = knnCandidates.ids[i];
@@ -1377,7 +1377,15 @@ void getKNNRegionIndices(const Vector3 pos, const KDNode* nodes, KNNCandidates &
             }
             case PGL_LOOKUP_KNN:
             {
-                return getKNNCLosestRegionIdx(pos, &sample);
+                int containingRegionIdx;
+                int _visitedLeafs = 0;
+                KNNCandidates knnCandidates = getKNNRegionIndices(pos, m_spatialSubdiv.m_nodesPtr, containingRegionIdx, _visitedLeafs);
+                
+                int idx = containingRegionIdx;
+                if (sample > 0.5f){
+                    idx = knnCandidates.ids[4.0f * (sample - 0.5f)];
+                }
+                return idx;
                 break;
             }
             case PGL_LOOKUP_KNN_PIVOT_REGIONS:
