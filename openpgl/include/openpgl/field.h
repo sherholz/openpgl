@@ -53,12 +53,12 @@ typedef ManagedObject Field;
     OPENPGL_CORE_INTERFACE PGLSurfaceSamplingDistribution pglFieldNewSurfaceSamplingDistribution(PGLField field);
 
     OPENPGL_CORE_INTERFACE bool pglFieldInitSurfaceSamplingDistribution(PGLField field, PGLSurfaceSamplingDistribution surfaceSamplingDistribution, pgl_point3f position,
-                                                                        float *sample1D);
+                                                                        pgl_vec3f sample);
 
     OPENPGL_CORE_INTERFACE PGLVolumeSamplingDistribution pglFieldNewVolumeSamplingDistribution(PGLField field);
 
     OPENPGL_CORE_INTERFACE bool pglFieldInitVolumeSamplingDistribution(PGLField field, PGLVolumeSamplingDistribution volumeSamplingDistribution, pgl_point3f position,
-                                                                       float *sample1D);
+                                                                       pgl_vec3f sample);
 
     OPENPGL_CORE_INTERFACE bool pglFieldValidate(PGLField field);
 
@@ -74,7 +74,7 @@ typedef ManagedObject Field;
 
     OPENPGL_CORE_INTERFACE int pglFieldRegionLookUp(PGLField field, pgl_point3f pos, PGL_LOOKUP_TYPE type);
 
-    OPENPGL_CORE_INTERFACE void pglFieldSetLookUpTypep(PGLField field, PGL_LOOKUP_TYPE type, float scale);
+    OPENPGL_CORE_INTERFACE void pglFieldSetLookUpType(PGLField field, PGL_LOOKUP_TYPE type, float scale);
 
 
 

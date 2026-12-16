@@ -57,7 +57,7 @@ struct VolumeSamplingDistribution
      * @return true
      * @return false
      */
-    bool Init(const Field *field, const pgl_point3f &pos, float &sample1D);
+    bool Init(const Field *field, const pgl_point3f &pos, pgl_vec3f sample);
 
     /**
      * @brief Clears/resets the internal repesentation of the guiding distribution.
@@ -265,11 +265,11 @@ OPENPGL_INLINE bool VolumeSamplingDistribution::SupportsApplySingleLobeHenyeyGre
     return pglVolumeSamplingDistributionSupportsApplySingleLobeHenyeyGreensteinProduct(m_volumeSamplingDistributionHandle);
 }
 
-OPENPGL_INLINE bool VolumeSamplingDistribution::Init(const Field *field, const pgl_point3f &pos, float &sample1D)
+OPENPGL_INLINE bool VolumeSamplingDistribution::Init(const Field *field, const pgl_point3f &pos, pgl_vec3f sample)
 {
     OPENPGL_ASSERT(m_volumeSamplingDistributionHandle);
     OPENPGL_ASSERT(field->m_fieldHandle);
-    return pglFieldInitVolumeSamplingDistribution(field->m_fieldHandle, m_volumeSamplingDistributionHandle, pos, &sample1D);
+    return pglFieldInitVolumeSamplingDistribution(field->m_fieldHandle, m_volumeSamplingDistributionHandle, pos, sample);
 }
 
 OPENPGL_INLINE Region VolumeSamplingDistribution::GetRegion() const

@@ -53,7 +53,7 @@ struct SurfaceSamplingDistribution
      * @return true
      * @return false
      */
-    bool Init(const Field *field, const pgl_point3f &pos, float &sample1D);
+    bool Init(const Field *field, const pgl_point3f &pos, const pgl_vec3f &sample);
 
     /**
      * @brief Clears/resets the internal representation of the guiding distribution.
@@ -239,11 +239,11 @@ OPENPGL_INLINE void SurfaceSamplingDistribution::Clear()
     return pglSurfaceSamplingDistributionClear(m_surfaceSamplingDistributionHandle);
 }
 
-OPENPGL_INLINE bool SurfaceSamplingDistribution::Init(const Field *field, const pgl_point3f &pos, float &sample1D)
+OPENPGL_INLINE bool SurfaceSamplingDistribution::Init(const Field *field, const pgl_point3f &pos, const pgl_vec3f &sample)
 {
     OPENPGL_ASSERT(m_surfaceSamplingDistributionHandle);
     OPENPGL_ASSERT(field->m_fieldHandle);
-    return pglFieldInitSurfaceSamplingDistribution(field->m_fieldHandle, m_surfaceSamplingDistributionHandle, pos, &sample1D);
+    return pglFieldInitSurfaceSamplingDistribution(field->m_fieldHandle, m_surfaceSamplingDistributionHandle, pos, sample);
 }
 
 OPENPGL_INLINE void SurfaceSamplingDistribution::ApplyCosineProduct(const pgl_vec3f &normal)

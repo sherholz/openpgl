@@ -265,7 +265,7 @@ OPENPGL_INLINE int Field::RegionLookUp(pgl_point3f pos, PGL_LOOKUP_TYPE type) co
 OPENPGL_INLINE void Field::SetLookUpType(PGL_LOOKUP_TYPE type, float scale)
 {
     OPENPGL_ASSERT(m_fieldHandle);
-    return pglFieldSetLookUpTypep(m_fieldHandle, type, scale);
+    return pglFieldSetLookUpType(m_fieldHandle, type, scale);
 }
 
 }  // namespace cpp

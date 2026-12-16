@@ -147,6 +147,19 @@ struct Field
         }
 
         inline float worstSprDist() const { return maxSprDist;}
+
+        inline int sampleIdBasedOnDistance(float *sample, float scale) {
+
+            const float sigma = std::sqrt(maxSprDist) / 4.0f;
+            embree::vfloat4 dist = embree::fastapprox::exp(-0.5f * sqrDists / (sigma * sigma));
+            const embree::vfloat4 cdfs = vinclusive_prefix_sum(dist);
+            const float sumDist = cdfs[3];
+            const float searched = *sample * sumDist;
+            const size_t idx = embree::select_min(cdfs >= searched, cdfs);
+            const float sumCDF = idx > 0 ? cdfs[idx - 1] : 0.f;
+            *sample = std::min(1 - FLT_EPSILON, (searched - sumCDF) / dist[idx]);
+            return this->ids[idx];
+        }
     };
 
    public:
@@ -190,63 +203,89 @@ struct Field
         m_isSurface = isSurface;
     }
 
-    inline const RegionType *getRegion(const openpgl::Point3 &p, float *sample1D, uint32_t &id) const
+    inline const RegionType *getRegion(const openpgl::Point3 &p, openpgl::Vector3 sample, uint32_t &id) const
     {
         if (m_iteration > 0 && embree::inside(m_spatialSubdiv.getBounds(), p))
         {
-            if (m_lookup_type != PGL_LOOKUP_REGION && *sample1D >= 0.f)
-            {
-                switch(m_lookup_type) {
-                    case PGL_LOOKUP_KNN_LIST: 
-                    {
-                        uint32_t regionIdx = getApproximateClosestRegionIdx(m_regionKNNSearchTree, p, sample1D, id);
-                        return &m_regionStorageContainer[regionIdx].first;
-                        break;
-                    }
-                    case PGL_LOOKUP_KNN:
-                    {
-                        int containingRegionIdx;
-                        int _visitedLeafs = 0;
-                        KNNCandidates knnCandidates = getKNNRegionIndices(p, m_spatialSubdiv.m_nodesPtr, containingRegionIdx, _visitedLeafs);
-                        int knnId = knnCandidates.ids[int(float(OPENPGL_MAX_KNN) * *sample1D)];
-                        return &m_regionStorageContainer[knnId].first;
-                        break;
-                    }
-                    case PGL_LOOKUP_NN:
-                    {
-                        NearestRegion nearestRegion = getNearestRegion(p, m_spatialSubdiv.m_nodesPtr);
-                        return &m_regionStorageContainer[nearestRegion.id].first;
-                        break;
-                    }
-                    case PGL_LOOKUP_FLANN:
-                    {
-                        uint32_t regionIdx = getClosestRegionIdx(m_regionKNNSearchTree, p, sample1D, id);
-                        if (regionIdx != -1)
-                        {
-                            return &m_regionStorageContainer[regionIdx].first;
-                        }
-                        else
-                        {
-                            return nullptr;
-                        }
-                        break;
-                    }
-                    default:
-                    {
-                        uint32_t dataIdx = m_spatialSubdiv.getDataIdxAtPos(p);
-                        OPENPGL_ASSERT(dataIdx < m_regionStorageContainer.size());
-                        id = dataIdx;
-                        return &m_regionStorageContainer[dataIdx].first;
-                        break;
-                    }
+            switch(m_lookup_type) {
+                case PGL_LOOKUP_REGION:
+                {
+                    uint32_t dataIdx = m_spatialSubdiv.getDataIdxAtPos(p);
+                    OPENPGL_ASSERT(dataIdx < m_regionStorageContainer.size());
+                    id = dataIdx;
+                    return &m_regionStorageContainer[dataIdx].first;
                 }
-            }
-            else
-            {
-                uint32_t dataIdx = m_spatialSubdiv.getDataIdxAtPos(p);
-                OPENPGL_ASSERT(dataIdx < m_regionStorageContainer.size());
-                id = dataIdx;
-                return &m_regionStorageContainer[dataIdx].first;
+                case PGL_LOOKUP_KNN_LIST: 
+                {
+                    uint32_t regionIdx = getApproximateClosestRegionIdx(m_regionKNNSearchTree, p, &sample.x, id);
+                    return &m_regionStorageContainer[regionIdx].first;
+                    break;
+                }
+                case PGL_LOOKUP_KNN:
+                {
+                    int containingRegionIdx;
+                    int _visitedLeafs = 0;
+                    KNNCandidates knnCandidates = getKNNRegionIndices(p, m_spatialSubdiv.m_nodesPtr, containingRegionIdx, _visitedLeafs);
+                    int knnId = knnCandidates.ids[int(float(OPENPGL_MAX_KNN) * sample.x)];
+                    return &m_regionStorageContainer[knnId].first;
+                    break;
+                }
+                case PGL_LOOKUP_NN:
+                {
+                    NearestRegion nearestRegion = getNearestRegion(p, m_spatialSubdiv.m_nodesPtr);
+                    return &m_regionStorageContainer[nearestRegion.id].first;
+                    break;
+                }
+                case PGL_LOOKUP_FLANN:
+                {
+                    uint32_t regionIdx = getClosestRegionIdx(m_regionKNNSearchTree, p, &sample.x, id);
+                    if (regionIdx != -1)
+                    {
+                        return &m_regionStorageContainer[regionIdx].first;
+                    }
+                    else
+                    {
+                        return nullptr;
+                    }
+                    break;
+                }
+                case PGL_LOOKUP_KNN_LIST_IS: 
+                {
+                    uint32_t regionIdx = m_spatialSubdiv.getDataIdxAtPos(p);
+                    regionIdx = m_regionKNNSearchTree.sampleApproximateClosestRegionIdxIS(regionIdx, p, &sample.x);
+                    return &m_regionStorageContainer[regionIdx].first;
+                    break;
+                }
+                case PGL_LOOKUP_KNN_IS: 
+                {
+                    int containingRegionIdx;
+                    int _visitedLeafs = 0;
+                    KNNCandidates knnCandidates = getKNNRegionIndices(p, m_spatialSubdiv.m_nodesPtr, containingRegionIdx, _visitedLeafs);
+                    int knnId = knnCandidates.sampleIdBasedOnDistance(&sample.x, m_lookup_scale);
+                    return &m_regionStorageContainer[knnId].first;
+                    break;
+                }
+                case PGL_LOOKUP_NN_IS: 
+                {
+                    NearestRegion nearestRegion = getNearestRegion(p, m_spatialSubdiv.m_nodesPtr);
+                    Vector3 dir = squareToUniformSphere({sample.x, sample.y});
+                    dir *= (sqrt(nearestRegion.sqrDist) * m_lookup_scale) * sample.z;
+                    Point3 newP = p + dir;
+                    newP.x = std::max(std::min(newP.x, m_sceneBounds.upper.x - FLT_EPSILON), m_sceneBounds.lower.x + FLT_EPSILON);
+                    newP.y = std::max(std::min(newP.y, m_sceneBounds.upper.y - FLT_EPSILON), m_sceneBounds.lower.y + FLT_EPSILON);
+                    newP.z = std::max(std::min(newP.z, m_sceneBounds.upper.z - FLT_EPSILON), m_sceneBounds.lower.z + FLT_EPSILON);
+                    uint32_t regionIdx = m_spatialSubdiv.getDataIdxAtPos(newP);
+                    return &m_regionStorageContainer[regionIdx].first;
+                    break;
+                }
+                default:
+                {
+                    uint32_t dataIdx = m_spatialSubdiv.getDataIdxAtPos(p);
+                    OPENPGL_ASSERT(dataIdx < m_regionStorageContainer.size());
+                    id = dataIdx;
+                    return &m_regionStorageContainer[dataIdx].first;
+                    break;
+                }
             }
         }
         else

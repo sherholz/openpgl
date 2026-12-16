@@ -41,11 +41,11 @@ struct SurfaceVolumeField : public ISurfaceVolumeField
         return new TSurfaceSamplingDistribution();
     }
 
-    bool initSurfaceSamplingDistribution(ISurfaceSamplingDistribution *surfaceSamplingDistribution, const Point3 &position, float *sample1D) const override
+    bool initSurfaceSamplingDistribution(ISurfaceSamplingDistribution *surfaceSamplingDistribution, const Point3 &position, Point3 sample) const override
     {
         TSurfaceSamplingDistribution *_surfaceSamplingDistribution = (TSurfaceSamplingDistribution *)surfaceSamplingDistribution;
         uint32_t id = -1;
-        const RegionType *region = m_surfaceField.getRegion(position, sample1D, id);
+        const RegionType *region = m_surfaceField.getRegion(position, sample, id);
         if (!region || !region->valid || !region->initialized)
         {
             return false;
@@ -62,11 +62,11 @@ struct SurfaceVolumeField : public ISurfaceVolumeField
         return new TVolumeSamplingDistribution();
     }
 
-    bool initVolumeSamplingDistribution(IVolumeSamplingDistribution *volumeSamplingDistribution, const Point3 &position, float *sample1D) const override
+    bool initVolumeSamplingDistribution(IVolumeSamplingDistribution *volumeSamplingDistribution, const Point3 &position, Point3 sample) const override
     {
         TVolumeSamplingDistribution *_volumeSamplingDistribution = (TVolumeSamplingDistribution *)volumeSamplingDistribution;
         uint32_t id = -1;
-        const RegionType *region = m_volumeField.getRegion(position, sample1D, id);
+        const RegionType *region = m_volumeField.getRegion(position, sample, id);
         if (!region || !region->valid || !region->initialized)
         {
             return false;
